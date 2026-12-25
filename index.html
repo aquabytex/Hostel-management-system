@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hostel Management System</title><style>
+:root{--navy:#14213d;--blue:#2251cc;--line:#e0e5ee;--red:#b3261e;--green:#137a4b}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans Bengali",sans-serif;background:#f4f6fa;color:#182033}
+[hidden]{display:none!important}
+.auth{min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,var(--navy),var(--blue))}.auth .card{width:min(360px,92vw);animation:up .5s}
+label{display:block;margin:10px 0 4px;font-weight:600}input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.btn{border:0;border-radius:8px;padding:9px 14px;background:var(--blue);color:#fff;font:inherit;cursor:pointer;transition:transform .15s,filter .15s}.btn:hover{filter:brightness(1.15);transform:translateY(-2px)}.btn:active{transform:scale(.96)}
+.light{background:var(--line);color:#182033}.danger{background:var(--red)}.small{padding:4px 10px;margin:2px;font-size:13px}
+.error{color:var(--red)}.app{display:flex;min-height:100vh}
+.sidebar{width:220px;flex-shrink:0;background:var(--navy);color:#fff;padding:16px;display:flex;flex-direction:column;gap:8px}
+nav{display:flex;flex-direction:column;gap:4px}nav a{color:#c5cee0;text-decoration:none;padding:10px;border-radius:8px;transition:.25s}nav a:hover{background:#ffffff18;padding-left:18px}nav a.active{background:var(--blue);color:#fff}
+.content{flex:1;min-width:0;padding:20px}header{display:flex;gap:10px;align-items:center}.menu{display:none}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.bar input,.bar select{width:auto;flex:1;min-width:140px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:10px;text-align:left;border-bottom:1px solid var(--line)}tbody tr{animation:up .35s both}tbody tr:hover{background:#eef3ff}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}.stats .card{animation:up .5s both;transition:transform .2s;border-top:4px solid var(--blue)}.stats .card:hover{transform:translateY(-5px)}.stats b{display:block;font-size:28px}
+.chart{display:flex;align-items:flex-end;gap:14px;height:180px}.chart div{flex:1;height:100%;display:flex;align-items:flex-end;gap:3px;position:relative;margin-bottom:20px}.chart i{flex:1;background:var(--green);border-radius:4px 4px 0 0;animation:grow .9s both;transform-origin:bottom}.chart i+i{background:var(--red)}.chart span{position:absolute;top:100%;font-size:12px}
+#page{animation:up .4s}dialog{border:0;border-radius:12px;padding:22px;width:min(420px,94vw);box-shadow:0 20px 60px #0005}dialog[open]{animation:pop .25s}dialog::backdrop{background:#14213d99}
+#toasts{position:fixed;right:16px;bottom:16px;z-index:9}.toast{background:var(--green);color:#fff;padding:12px 18px;border-radius:8px;margin-top:8px;animation:slide .3s}.toast.bad{background:var(--red)}
+#print{display:none}
+@keyframes up{from{opacity:0;transform:translateY(12px)}}@keyframes pop{from{opacity:0;transform:scale(.9)}}@keyframes slide{from{opacity:0;transform:translateX(60px)}}@keyframes grow{from{transform:scaleY(0)}}
+@media(max-width:760px){.sidebar{display:none;position:fixed;inset:0 auto 0 0;z-index:5;overflow:auto}.sidebar.open{display:flex;animation:slide .3s}.menu{display:block}.content{padding:12px}}
+@media print{body>*{display:none!important}body>#print{display:block!important;background:#fff}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head>
+<body>
+<main id="auth" class="auth" hidden>
+  <form id="authForm" class="card" novalidate>
+    <h1>Hostel Manager</h1><p id="authHint"></p>
+    <label for="password">Password</label><input type="password" id="password">
+    <div id="confirmWrap"><label for="password2">Confirm password</label><input type="password" id="password2"></div>
+    <p id="authError" class="error" role="alert"></p>
+    <button class="btn" id="authButton"></button>
+  </form>
+</main>
+<div id="app" class="app" hidden>
+  <aside id="sidebar" class="sidebar"><h2>Hostel Manager</h2><nav id="nav"></nav><button id="logout" class="btn">Log out</button></aside>
+  <div class="content"><header><button id="menu" class="btn menu">Menu</button><h2 id="pageTitle"></h2></header><section id="page"></section></div>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<div id="print"></div>
+<dialog id="confirm"><p id="confirmText"></p><form method="dialog"><button class="btn light" value="no">Cancel</button> <button class="btn danger" value="yes">Confirm</button></form></dialog>
+<dialog id="form"></dialog>
+
+<script>
+/* ===== js/storage.js ===== */
+// The only file that is allowed to touch localStorage / sessionStorage.
+const Store = (() => {
+  const PREFIX = 'hms_';
+  const SESSION = PREFIX + 'session';
+
+  function read(key, fallback) {
+    const raw = localStorage.getItem(PREFIX + key);
+    // Damaged data throws here, so it is never silently overwritten.
+    return raw === null ? fallback : JSON.parse(raw);
+  }
+  function write(key, value) {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  }
+
+  // Generic collection helpers (rooms, students, bills ...)
+  const all = name => read(name, []);
+  const find = (name, id) => all(name).find(r => r.id === id) || null;
+
+  function nextId(name, letter) {
+    const meta = read('meta', { schemaVersion: 1, counters: {} });
+    meta.counters[name] = (meta.counters[name] || 0) + 1;
+    write('meta', meta);
+    return letter + '-' + String(meta.counters[name]).padStart(4, '0');
+  }
+  function insert(name, letter, data) {
+    const record = { ...data, id: nextId(name, letter) };
+    write(name, [...all(name), record]);
+    return record;
+  }
+  function update(name, id, changes) {
+    write(name, all(name).map(r => r.id === id ? { ...r, ...changes, id } : r));
+  }
+  function remove(name, id) {
+    write(name, all(name).filter(r => r.id !== id));
+  }
+
+  return {
+    all, find, insert, update, remove,
+    exportAll: names => ({ app: "hms", meta: read("meta", { schemaVersion: 1, counters: {} }), data: Object.fromEntries(names.map(n => [n, all(n)])) }),
+    importAll(names, file) {
+      const old = this.exportAll(names);
+      const put = src => { names.forEach(n => write(n, src.data[n])); write("meta", src.meta); };
+      try { put(file); } catch (e) { put(old); throw e; }
+    },
+    saveList: write,
+    getAuth: () => read('auth', null),
+    saveAuth: auth => write('auth', auth),
+    resetAuth: () => localStorage.removeItem(PREFIX + 'auth'),
+    isLoggedIn: () => sessionStorage.getItem(SESSION) === '1',
+    setLoggedIn: on => on ? sessionStorage.setItem(SESSION, '1') : sessionStorage.removeItem(SESSION)
+  };
+})();
+</script>
+<script>
+/* ===== js/utils.js ===== */
+const Utils = {
+  money: n => '৳' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }),
+  // Local date, not UTC, so the day is correct in Bangladesh
+  today() {
+    const d = new Date();
+    return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  },
+  thisMonth: () => Utils.today().slice(0, 7),
+  isPhone: v => /^01[3-9]\d{8}$/.test(v),
+  escape: v => String(v ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+};
+</script>
+<script>
+/* ===== js/ui.js ===== */
+const UI = {
+  toast(message, type = 'good') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    el.textContent = message;
+    document.getElementById('toasts').appendChild(el);
+    setTimeout(() => el.remove(), 3500);
+  },
+  // Usage: if (await UI.confirm('Delete this room?')) { ... }
+  confirm(message) {
+    const box = document.getElementById('confirm');
+    document.getElementById('confirmText').textContent = message;
+    box.returnValue = '';
+    box.showModal();
+    return new Promise(resolve =>
+      box.addEventListener('close', () => resolve(box.returnValue === 'yes'), { once: true }));
+  }
+};
+</script>
+<script>
+/* ===== js/auth.js ===== */
+const Auth = (() => {
+  const $ = id => document.getElementById(id);
+
+  async function hash(password, salt) {
+    const bytes = new TextEncoder().encode(salt + password);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function show() {
+    const firstRun = !Store.getAuth();
+    $('app').hidden = true;
+    $('auth').hidden = false;
+    $('authForm').reset();
+    $('authError').textContent = '';
+    $('confirmWrap').hidden = !firstRun;
+    $('authHint').textContent = firstRun ? 'Create the admin password (at least 6 characters).' : 'Log in as admin.';
+    $('authButton').textContent = firstRun ? 'Set password' : 'Log in';
+    $('password').focus();
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const password = $('password').value;
+    const error = text => { $('authError').textContent = text; };
+    try {
+      const auth = Store.getAuth();
+      if (!auth) {
+        if (password.length < 6) return error('Use at least 6 characters.');
+        if (password !== $('password2').value) return error('The two passwords do not match.');
+        const salt = String(Date.now()) + Math.random();
+        Store.saveAuth({ salt, passwordHash: await hash(password, salt) });
+      } else if (await hash(password, auth.salt) !== auth.passwordHash) {
+        return error('Wrong password. Try again.');
+      }
+      Store.setLoggedIn(true);
+      App.start();
+      UI.toast('Logged in');
+    } catch (e) {
+      console.error(e);
+      error('Could not log in. Check that this browser allows local storage, or try Chrome or Firefox.');
+    }
+  }
+
+  function logout() {
+    Store.setLoggedIn(false);
+    show();
+  }
+
+  return { show, submit, logout };
+})();
+</script>
+<script>
+/* ===== js/crud.js ===== */
+const Pages = {};
+const DATA = ['rooms','students','bills','payments','meals','mealMonths','expenses','complaints'];
+const E = Utils.escape, $ = id => document.getElementById(id);
+const sum = (list, f = r => r.amount) => list.reduce((t, r) => t + Number(f(r)), 0);
+const studentName = id => Store.find('students', id)?.name || '-';
+const studentOptions = () => Store.all('students').map(s => [s.id, `${s.name} (${s.id})`]);
+const refresh = () => window.dispatchEvent(new Event('hashchange'));
+const button = (parent, label, run, cls = '') => {
+  const b = document.createElement('button');
+  b.className = 'btn ' + cls; b.textContent = label;
+  b.onclick = async () => { try { await run(); } catch (e) { console.error(e); UI.toast('Action failed', 'bad'); } };
+  parent.appendChild(b);
+};
+
+// fields: [key, label, type, options, optional]
+function openForm(title, fields, values, save) {
+  const box = $('form');
+  box.innerHTML = `<form novalidate><h3>${E(title)}</h3>` + fields.map(([k, label, type = 'text', options]) => {
+    const v = values[k] ?? '';
+    if (type !== 'select') return `<label>${label}</label><input name="${k}" type="${type}" min="0" step="any" value="${E(v)}">`;
+    const list = (typeof options === 'function' ? options() : options).map(o => Array.isArray(o) ? o : [o, o]);
+    return `<label>${label}</label><select name="${k}"><option value="">Select</option>` +
+      list.map(([val, text]) => `<option value="${E(val)}" ${val === v ? 'selected' : ''}>${E(text)}</option>`).join('') + '</select>';
+  }).join('') + '<p class="error"></p><button class="btn">Save</button> <button type="button" class="btn light">Cancel</button></form>';
+  box.querySelector('.light').onclick = () => box.close();
+  box.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    const data = {};
+    let error = '';
+    fields.forEach(([k, label, type, , optional]) => {
+      const raw = e.target.elements[k].value.trim();
+      if (!raw && !optional) error = error || label + ' is required';
+      if (type === 'number' && !(Number(raw) >= 0)) error = error || label + ' must be 0 or more';
+      if (type === 'tel' && raw && !Utils.isPhone(raw)) error = error || label + ' must be like 01712345678';
+      data[k] = type === 'number' ? Number(raw) : raw;
+    });
+    try {
+      error = error || save(data);
+      if (error) { box.querySelector('.error').textContent = error; return; }
+      box.close(); UI.toast('Saved'); refresh();
+    } catch (x) { console.error(x); UI.toast('Could not save', 'bad'); }
+  };
+  box.showModal();
+}
+
+// Reusable list with search, filter, add, edit, delete
+function crud(box, c) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h3>${c.title}</h3><div class="bar"><input placeholder="Search">${c.filter ? '<select><option value="">All</option>' + c.filter[0]().map(o => `<option>${E(o)}</option>`).join('') + '</select>' : ''}</div><div class="scroll"></div>`;
+  box.appendChild(card);
+  const bar = card.querySelector('.bar'), search = bar.querySelector('input'), filter = bar.querySelector('select');
+  const edit = r => openForm((r ? 'Edit ' : 'Add ') + c.one, c.fields, r || c.defaults || {}, data => {
+    const error = c.check?.(data, r);
+    if (error) return error;
+    r ? Store.update(c.name, r.id, data) : Store.insert(c.name, c.letter, data);
+  });
+  if (c.fields) button(bar, '+ Add ' + c.one, () => edit());
+  c.tools?.forEach(([label, run]) => button(bar, label, run, 'light'));
+  function draw() {
+    const rows = Store.all(c.name).filter(r => (!filter?.value || c.filter[1](r, filter.value)) &&
+      [r.id, ...c.columns.map(col => col[1](r))].join(' ').toLowerCase().includes(search.value.toLowerCase())).reverse();
+    const holder = card.querySelector('.scroll');
+    holder.innerHTML = rows.length ? '<table><thead><tr>' + c.columns.map(col => `<th>${col[0]}</th>`).join('') + '<th>Actions</th></tr></thead><tbody>' +
+      rows.map(r => '<tr>' + c.columns.map(col => `<td>${E(col[1](r))}</td>`).join('') + '<td></td></tr>').join('') + '</tbody></table>' : '<p>No records found.</p>';
+    holder.querySelectorAll('tbody tr').forEach((tr, i) => {
+      const r = rows[i], cell = tr.lastChild;
+      c.actions?.forEach(([label, run]) => button(cell, label, () => run(r), 'small'));
+      if (c.fields) button(cell, 'Edit', () => edit(r), 'small light');
+      button(cell, 'Delete', async () => {
+        const error = c.blocked?.(r);
+        if (error) return UI.toast(error, 'bad');
+        if (!await UI.confirm('Delete this ' + c.one + '?')) return;
+        Store.remove(c.name, r.id); UI.toast('Deleted'); refresh();
+      }, 'small danger');
+    });
+  }
+  search.oninput = draw;
+  if (filter) filter.onchange = draw;
+  draw();
+}
+</script>
+
+<script>
+/* ===== js/rooms.js ===== */
+const occupants = id => Store.all('students').filter(s => s.roomId === id && s.status === 'Active').length;
+Pages.rooms = box => crud(box, {
+  name: 'rooms', letter: 'R', one: 'room', title: 'Rooms',
+  fields: [['roomNumber','Room number'], ['floor','Floor','number'], ['capacity','Capacity','number'], ['monthlyRent','Monthly rent (৳)','number']],
+  columns: [['Room', r => r.roomNumber], ['Floor', r => r.floor], ['Seats', r => '●'.repeat(occupants(r.id)) + '○'.repeat(Math.max(0, r.capacity - occupants(r.id)))], ['Occupancy', r => `${occupants(r.id)}/${r.capacity}`], ['Rent', r => Utils.money(r.monthlyRent)]],
+  check: (d, r) => {
+    if (Store.all('rooms').some(x => x.roomNumber === d.roomNumber && x.id !== r?.id)) return 'Room number already exists';
+    if (!Number.isInteger(d.capacity) || d.capacity < 1 || d.capacity > 50) return 'Capacity must be 1 to 50';
+    if (r && d.capacity < occupants(r.id)) return 'Capacity is below current occupancy';
+  },
+  blocked: r => occupants(r.id) && 'Move the students out of this room first'
+});
+</script>
+<script>
+/* ===== js/students.js ===== */
+Pages.students = box => crud(box, {
+  name: 'students', letter: 'S', one: 'student', title: 'Students',
+  defaults: { joiningDate: Utils.today(), status: 'Active' },
+  fields: [['name','Name'], ['phone','Phone','tel'], ['guardianName','Guardian name'], ['guardianPhone','Guardian phone','tel'], ['address','Address'], ['institute','Institute'], ['joiningDate','Joining date','date'],
+    ['roomId','Room (change to transfer)','select', () => Store.all('rooms').map(r => [r.id, `${r.roomNumber} (${occupants(r.id)}/${r.capacity})`]), true],
+    ['status','Status','select',['Active','Left']]],
+  columns: [['ID', s => s.id], ['Name', s => s.name], ['Phone', s => s.phone], ['Institute', s => s.institute], ['Room', s => Store.find('rooms', s.roomId)?.roomNumber || '-'], ['Status', s => s.status]],
+  filter: [() => ['Active','Left'], (s, v) => s.status === v],
+  check: (d, s) => {
+    if (d.status === 'Left') d.roomId = '';
+    const room = d.roomId && Store.find('rooms', d.roomId);
+    if (room && s?.roomId !== d.roomId && occupants(room.id) >= room.capacity) return 'This room is full';
+  },
+  blocked: s => ['bills','meals','complaints'].some(n => Store.all(n).some(r => r.studentId === s.id)) && 'This student has records. Set status to Left instead.'
+});
+</script>
+<script>
+/* ===== js/fees.js ===== */
+const paid = b => sum(Store.all('payments').filter(p => p.billId === b.id));
+const due = b => Math.round((b.amount - paid(b)) * 100) / 100;
+function receipt(p) {
+  const b = Store.find('bills', p.billId);
+  $('print').innerHTML = `<h2>Hostel payment receipt</h2><p>Receipt: ${E(p.id)}<br>Date: ${E(p.date)}<br>Student: ${E(studentName(b.studentId))} (${E(b.studentId)})<br>Bill: ${E(b.type)} ${E(b.month)}<br>Method: ${E(p.method)}</p><h3>Paid: ${Utils.money(p.amount)}</h3><p>Due on this bill: ${Utils.money(due(b))}</p><p>Signature: ______________</p>`;
+  window.print();
+}
+Pages.fees = box => {
+  crud(box, {
+    name: 'bills', one: 'bill', title: 'Bills and due list',
+    columns: [['Student', b => studentName(b.studentId)], ['Month', b => b.month], ['Type', b => b.type], ['Amount', b => Utils.money(b.amount)], ['Due', b => Utils.money(due(b))], ['Status', b => due(b) <= 0 ? 'Paid' : paid(b) ? 'Partial' : 'Unpaid']],
+    filter: [() => ['Due only'], b => due(b) > 0],
+    tools: [['Generate rent bills', () => openForm('Generate bills', [['month','Month','month']], { month: Utils.thisMonth() }, ({ month }) => {
+      const list = Store.all('students').filter(s => s.status === 'Active' && s.roomId && s.joiningDate.slice(0, 7) <= month &&
+        !Store.all('bills').some(b => b.studentId === s.id && b.month === month && b.type === 'Rent'));
+      if (!list.length) return 'No new bills to create for this month';
+      list.forEach(s => Store.insert('bills', 'B', { studentId: s.id, month, type: 'Rent', amount: Store.find('rooms', s.roomId).monthlyRent }));
+    })]],
+    actions: [['Pay', b => due(b) <= 0 ? UI.toast('Already paid') : openForm('Receive payment', [['amount','Amount','number'], ['date','Date','date'], ['method','Method','select',['Cash','bKash','Nagad','Bank']]], { amount: due(b), date: Utils.today(), method: 'Cash' }, d => {
+      if (!d.amount || d.amount > due(b)) return 'Enter an amount up to ' + Utils.money(due(b));
+      Store.insert('payments', 'RC', { ...d, billId: b.id });
+    })]],
+    blocked: b => paid(b) > 0 && 'Delete its payments first'
+  });
+  crud(box, {
+    name: 'payments', one: 'payment', title: 'Payment history',
+    columns: [['Receipt', p => p.id], ['Student', p => studentName(Store.find('bills', p.billId)?.studentId)], ['Date', p => p.date], ['Method', p => p.method], ['Amount', p => Utils.money(p.amount)]],
+    actions: [['Receipt', receipt]]
+  });
+};
+</script>
+<script>
+/* ===== js/meals.js ===== */
+const locked = month => Store.all('mealMonths').some(m => m.month === month);
+const mealCount = m => m.breakfast + m.lunch + m.dinner;
+const mealFields = [['date','Date','date'], ['breakfast','Breakfast','number'], ['lunch','Lunch','number'], ['dinner','Dinner','number']];
+const mealDefaults = () => ({ date: Utils.today(), breakfast: 1, lunch: 1, dinner: 1 });
+Pages.meals = box => {
+  const month = Utils.thisMonth(), total = sum(Store.all('meals').filter(m => m.date.startsWith(month)), mealCount);
+  const bazar = sum(Store.all('expenses').filter(x => x.category === 'Bazar' && x.date.startsWith(month)));
+  box.innerHTML = `<div class="card">This month: <b>${total}</b> meals, bazar <b>${Utils.money(bazar)}</b>, running rate <b>${Utils.money(total ? bazar / total : 0)}</b></div>`;
+  crud(box, {
+    name: 'meals', letter: 'M', one: 'meal entry', title: 'Daily meals', defaults: mealDefaults(),
+    fields: [['studentId','Student','select',studentOptions], ...mealFields],
+    columns: [['Date', m => m.date], ['Student', m => studentName(m.studentId)], ['B', m => m.breakfast], ['L', m => m.lunch], ['D', m => m.dinner]],
+    check: (d, r) => {
+      if (locked(d.date.slice(0, 7)) || (r && locked(r.date.slice(0, 7)))) return 'This month is finalized';
+      if (Store.all('meals').some(m => m.studentId === d.studentId && m.date === d.date && m.id !== r?.id)) return 'Entry already exists for this date';
+    },
+    blocked: m => locked(m.date.slice(0, 7)) && 'This month is finalized',
+    tools: [
+      ['Add for all students', () => openForm('Meals for all', mealFields, mealDefaults(), d => {
+        if (locked(d.date.slice(0, 7))) return 'This month is finalized';
+        Store.all('students').filter(s => s.status === 'Active' && s.joiningDate <= d.date && !Store.all('meals').some(m => m.studentId === s.id && m.date === d.date))
+          .forEach(s => Store.insert('meals', 'M', { ...d, studentId: s.id }));
+      })],
+      ['Finalize month', () => openForm('Finalize and create meal bills', [['month','Month','month']], {}, ({ month }) => {
+        const meals = Store.all('meals').filter(m => m.date.startsWith(month)), count = sum(meals, mealCount);
+        const cost = sum(Store.all('expenses').filter(x => x.category === 'Bazar' && x.date.startsWith(month)));
+        if (month >= Utils.thisMonth()) return 'Only a finished month can be finalized';
+        if (locked(month)) return 'Already finalized';
+        if (!count || !cost) return 'This month needs both meals and bazar expenses';
+        [...new Set(meals.map(m => m.studentId))].forEach(studentId => {
+          const amount = Math.round(sum(meals.filter(m => m.studentId === studentId), mealCount) * cost / count);
+          if (amount) Store.insert('bills', 'B', { studentId, month, type: 'Meal', amount });
+        });
+        Store.insert('mealMonths', 'MM', { month, totalBazar: cost, totalMeals: count, rate: cost / count });
+      })]
+    ]
+  });
+  crud(box, {
+    name: 'mealMonths', one: 'finalized month', title: 'Finalized months',
+    columns: [['Month', m => m.month], ['Bazar', m => Utils.money(m.totalBazar)], ['Meals', m => m.totalMeals], ['Rate', m => Utils.money(m.rate)]],
+    blocked: mm => {
+      const bills = Store.all('bills').filter(b => b.type === 'Meal' && b.month === mm.month);
+      if (bills.some(b => paid(b) > 0)) return 'Delete the meal payments first';
+      return Store.all('bills').some(b => b.type === 'Meal' && b.month === mm.month) && 'Delete its meal bills in Fees first';
+    }
+  });
+};
+</script>
+<script>
+/* ===== js/expenses.js ===== */
+const CATEGORIES = ['Bazar','Electricity','Water','Gas','Internet','Salary','Repair','Other'];
+Pages.expenses = box => {
+  const list = Store.all('expenses').filter(x => x.date.startsWith(Utils.thisMonth()));
+  box.innerHTML = '<div class="card"><b>This month:</b> ' + (CATEGORIES.filter(c => list.some(x => x.category === c))
+    .map(c => `${c} ${Utils.money(sum(list.filter(x => x.category === c)))}`).join(', ') || 'no expenses') + '</div>';
+  crud(box, {
+    name: 'expenses', letter: 'X', one: 'expense', title: 'Expenses', defaults: { date: Utils.today() },
+    fields: [['date','Date','date'], ['category','Category','select',CATEGORIES], ['amount','Amount (৳)','number'], ['note','Note','text',null,true]],
+    columns: [['Date', x => x.date], ['Category', x => x.category], ['Note', x => x.note], ['Amount', x => Utils.money(x.amount)]],
+    filter: [() => [...new Set(Store.all('expenses').map(x => x.date.slice(0, 7)))].sort().reverse(), (x, v) => x.date.startsWith(v)]
+  });
+};
+</script>
+<script>
+/* ===== js/complaints.js ===== */
+const STATUSES = ['Pending','In Progress','Solved'];
+Pages.complaints = box => crud(box, {
+  name: 'complaints', letter: 'C', one: 'complaint', title: 'Complaints', defaults: { date: Utils.today(), status: 'Pending' },
+  fields: [['studentId','Student','select',studentOptions], ['title','Title'], ['details','Details','text',null,true], ['date','Date','date'], ['status','Status','select',STATUSES]],
+  columns: [['Date', c => c.date], ['Student', c => studentName(c.studentId)], ['Title', c => c.title], ['Details', c => c.details], ['Status', c => c.status]],
+  filter: [() => STATUSES, (c, v) => c.status === v]
+});
+</script>
+
+<script>
+/* ===== js/dashboard.js ===== */
+const inMonth = (name, m) => sum(Store.all(name).filter(r => r.date.startsWith(m)));
+Pages.dashboard = box => {
+  const active = Store.all('students').filter(s => s.status === 'Active'), rooms = Store.all('rooms');
+  const cards = [['Total students', active.length], ['Total rooms', rooms.length], ['Vacant seats', sum(rooms, r => r.capacity) - active.filter(s => s.roomId).length],
+    ["This month's collection", Utils.money(inMonth('payments', Utils.thisMonth()))], ['Total due', Utils.money(sum(Store.all('bills'), due))],
+    ['Open complaints', Store.all('complaints').filter(c => c.status !== 'Solved').length]];
+  const [y, m] = Utils.thisMonth().split('-').map(Number);
+  const months = [5,4,3,2,1,0].map(i => { const d = new Date(y, m - 1 - i, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); });
+  const max = Math.max(1, ...months.flatMap(x => [inMonth('payments', x), inMonth('expenses', x)]));
+  box.innerHTML = '<div class="stats">' + cards.map(([l, v], i) => `<div class="card" style="animation-delay:${i * 80}ms">${l}<b>${v}</b></div>`).join('') +
+    '</div><div class="card"><h3>Income (green) and expense (red)</h3><div class="chart">' + months.map(x =>
+      `<div><i style="height:${inMonth('payments', x) / max * 100}%"></i><i style="height:${inMonth('expenses', x) / max * 100}%"></i><span>${x.slice(2)}</span></div>`).join('') + '</div></div>';
+};
+</script>
+<script>
+/* ===== js/reports.js ===== */
+Pages.reports = box => {
+  box.innerHTML = '<div class="card"><div class="bar"><input type="month"></div><div id="report"></div></div>';
+  const input = box.querySelector('input'), out = $('report');
+  const draw = () => {
+    const m = input.value, income = inMonth('payments', m), expense = inMonth('expenses', m);
+    const rows = [['Income received', income], ...CATEGORIES.map(c => ['Expense: ' + c, sum(Store.all('expenses').filter(x => x.category === c && x.date.startsWith(m)))]).filter(r => r[1]),
+      ['Total expense', expense], ['Balance', income - expense], ["Due on this month's bills", sum(Store.all('bills').filter(b => b.month === m), due)]];
+    out.innerHTML = `<h3>Report: ${E(m)}</h3><table>` + rows.map(([l, v]) => `<tr><td>${l}</td><td>${Utils.money(v)}</td></tr>`).join('') + '</table>';
+  };
+  input.value = Utils.thisMonth(); input.onchange = draw; draw();
+  button(box.querySelector('.bar'), 'Print', () => { $('print').innerHTML = out.innerHTML; window.print(); });
+};
+</script>
+<script>
+/* ===== js/backup.js ===== */
+function validBackup(f) {
+  if (f?.app !== 'hms' || !f.meta?.counters || !DATA.every(n => Array.isArray(f.data?.[n]) && f.data[n].every(r => r && typeof r.id === 'string'))) return false;
+  const has = (n, id) => f.data[n].some(r => r.id === id);
+  return f.data.students.every(s => !s.roomId || has('rooms', s.roomId)) && f.data.bills.every(b => has('students', b.studentId)) && f.data.payments.every(p => has('bills', p.billId));
+}
+function loadSample() {
+  if (DATA.some(n => Store.all(n).length)) return UI.toast('Sample data loads only into an empty system', 'bad');
+  const add = (n, l, d) => Store.insert(n, l, { ...d, sample: true });
+  const room = add('rooms', 'R', { roomNumber: '101', floor: 1, capacity: 3, monthlyRent: 3500 });
+  add('rooms', 'R', { roomNumber: '102', floor: 1, capacity: 2, monthlyRent: 4000 });
+  ['Rahim Uddin', 'Karim Hasan'].forEach((name, i) => {
+    const s = add('students', 'S', { name, phone: '0171000000' + i, guardianName: 'Guardian ' + (i + 1), guardianPhone: '0181000000' + i, address: 'Gazipur', institute: 'DUET', joiningDate: Utils.today(), roomId: room.id, status: 'Active' });
+    const b = add('bills', 'B', { studentId: s.id, month: Utils.thisMonth(), type: 'Rent', amount: 3500 });
+    if (!i) add('payments', 'RC', { billId: b.id, amount: 2000, date: Utils.today(), method: 'bKash' });
+  });
+  add('expenses', 'X', { date: Utils.today(), category: 'Bazar', amount: 1500, note: 'Sample' });
+  UI.toast('Sample data loaded'); refresh();
+}
+async function removeSample() {
+  if (!await UI.confirm('Remove sample data and all records linked to sample students?')) return;
+  const ids = n => new Set(Store.all(n).filter(r => r.sample).map(r => r.id));
+  const students = ids('students'), rooms = ids('rooms');
+  const bills = new Set(Store.all('bills').filter(b => students.has(b.studentId)).map(b => b.id));
+  Store.saveList('payments', Store.all('payments').filter(p => !bills.has(p.billId)));
+  ['bills','meals','complaints'].forEach(n => Store.saveList(n, Store.all(n).filter(r => !students.has(r.studentId))));
+  ['rooms','students','expenses'].forEach(n => Store.saveList(n, Store.all(n).filter(r => !r.sample)));
+  Store.saveList('students', Store.all('students').map(s => rooms.has(s.roomId) ? { ...s, roomId: '' } : s));
+  UI.toast('Sample data removed'); refresh();
+}
+Pages.backup = box => {
+  box.innerHTML = '<div class="card"><h3>Backup</h3><div class="bar"></div><label>Import a backup file</label><input type="file" accept=".json"></div>';
+  const bar = box.querySelector('.bar'), file = box.querySelector('input');
+  button(bar, 'Export data', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(Store.exportAll(DATA), null, 2)], { type: 'application/json' }));
+    a.download = 'hostel-backup-' + Utils.today() + '.json'; a.click();
+  });
+  button(bar, 'Load sample data', loadSample, 'light');
+  button(bar, 'Remove sample data', removeSample, 'danger');
+  file.onchange = async () => {
+    try {
+      const data = JSON.parse(await file.files[0].text());
+      if (!validBackup(data)) throw new Error('invalid');
+      if (await UI.confirm('Replace all current data with this backup?')) { Store.importAll(DATA, data); UI.toast('Backup imported'); }
+    } catch (e) { UI.toast('This file is not a valid backup', 'bad'); }
+    file.value = '';
+  };
+};
+</script>
+<script>
+/* ===== js/app.js ===== */
+const App = (() => {
+  const names = ['dashboard','students','rooms','fees','meals','expenses','complaints','reports','backup'];
+  const title = n => n[0].toUpperCase() + n.slice(1);
+  function route() {
+    if (!Store.isLoggedIn()) return;
+    const hash = location.hash.slice(1), name = names.includes(hash) ? hash : 'dashboard';
+    const old = $('page'), page = old.cloneNode(false); // replays the page animation
+    old.replaceWith(page);
+    $('pageTitle').textContent = title(name);
+    try { Pages[name](page); }
+    catch (e) { console.error(e); UI.toast('Could not open this page', 'bad'); }
+    document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('active', a.hash === '#' + name));
+    $('sidebar').classList.remove('open');
+  }
+  function start() {
+    $('auth').hidden = true; $('app').hidden = false;
+    $('nav').innerHTML = names.map(n => `<a href="#${n}">${title(n)}</a>`).join('');
+    route();
+  }
+  $('authForm').addEventListener('submit', Auth.submit);
+  $('logout').addEventListener('click', Auth.logout);
+  $('menu').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  window.addEventListener('hashchange', route);
+  return { start };
+})();
+Store.isLoggedIn() ? App.start() : Auth.show();
+</script>
+</body></html>
